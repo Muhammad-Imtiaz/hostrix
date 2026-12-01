@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 
 from . import APP_NAME, AUTHOR, AUTHOR_URL, LICENSE, REPO_URL, __version__, background, theme
 from .connect import (available_templates, display_command, fetch_hostname, key_exists, launch_failure,
-                      open_in_terminal, tcp_reachable)
+                      auto_terminal_hint, open_in_terminal, tcp_reachable)
 from .inventory import Inventory, InventoryError, Server, config_dir, parse_ssh_config
 
 ICON_PATH = Path(__file__).with_name("assets") / "hostrix.svg"
@@ -1257,8 +1257,10 @@ class MainWindow(QMainWindow):
         template = self.inv.settings.terminal or "auto"
         box = QMessageBox(QMessageBox.Warning, "Terminal didn't open",
                           f"Could not open a terminal for {s.name}.", parent=self)
-        box.setInformativeText(f"Terminal setting: {template}\n\nChange it in Settings → Terminal. "
-                               "“auto” uses Windows Terminal on WSL.")
+        reason = error.strip().splitlines()[-1] if error.strip() else ""
+        box.setInformativeText(f"Terminal setting: {template}\n"
+                               + (f"Reason: {reason[:200]}\n" if reason else "")
+                               + f"\nChange it in Settings → Terminal. {auto_terminal_hint()}")
         box.setDetailedText(error)
         retry = box.addButton("Use auto and retry", QMessageBox.AcceptRole) if template != "auto" else None
         box.addButton(QMessageBox.Close)

@@ -108,6 +108,7 @@ def fetch_hostname(inv: Inventory, s: Server, timeout: int = 20) -> tuple[bool, 
         out = subprocess.run(
             ssh_args(inv, s, batch=True, remote_cmd="hostname"),
             capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, creationflags=flags,
+            env=system_env(),
         )
     except subprocess.TimeoutExpired:
         return False, "timed out"
@@ -124,13 +125,61 @@ def self_command() -> list[str]:
     return [sys.executable, "-m", "hostrix"]
 
 
+def _bundle_dir() -> str | None:
+    return getattr(sys, "_MEIPASS", None) if getattr(sys, "frozen", False) else None
+
+
+def system_env(env: dict | None = None) -> dict:
+    """Environment for running other programs (terminals, ssh, xdg-open).
+
+    The packaged app points LD_LIBRARY_PATH, QT_PLUGIN_PATH and friends at its own
+    bundled libraries. A terminal or ssh that inherits them loads our copies of glib,
+    OpenSSL or Qt instead of the system's and fails to start. Strip every path into
+    the bundle and restore the values the user had before the app started.
+    """
+    env = dict(os.environ if env is None else env)
+    bundle = _bundle_dir()
+    if not bundle:
+        return env
+    for var in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "LIBPATH"):
+        if var + "_ORIG" in env:  # saved by the bootloader before it changed the variable
+            env[var] = env.pop(var + "_ORIG")
+    for var in [k for k in env if k.startswith(("_PYI_", "_MEIPASS"))]:
+        del env[var]
+    env.pop("PYTHONDONTWRITEBYTECODE", None)
+    for var, value in list(env.items()):
+        if bundle not in value:
+            continue
+        kept = [p for p in value.split(os.pathsep) if p and not p.startswith(bundle)]
+        if kept:
+            env[var] = os.pathsep.join(kept)
+        else:
+            del env[var]
+    return env
+
+
+def restore_system_env() -> None:
+    """Drop the bundled library path from our own environment, early at startup.
+
+    The dynamic loader read it when the app started, so our own libraries keep
+    working, but programs Qt starts for us (xdg-open for links and folders) no
+    longer inherit it. Qt's own variables stay until Qt has loaded its plugins.
+    """
+    cleaned = system_env()
+    for var in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
+        if var in cleaned:
+            os.environ[var] = cleaned[var]
+        else:
+            os.environ.pop(var, None)
+
+
 def child_env() -> dict:
     """Environment for re-launching ourselves as an independent process.
 
     A PyInstaller binary would otherwise hand its private unpack folder to the
     child, which breaks once the parent exits.
     """
-    return {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
+    return {**system_env(), "PYINSTALLER_RESET_ENVIRONMENT": "1"}
 
 
 def is_wsl() -> bool:
@@ -196,6 +245,20 @@ def terminal_argv(cmd: list[str], title: str, template: str = "auto") -> list[st
     raise RuntimeError("No terminal emulator found. Set one in Settings (e.g. 'xterm -e {args}').")
 
 
+def auto_terminal_hint() -> str:
+    """One sentence saying what the "auto" terminal setting does on this machine."""
+    if sys.platform == "win32":
+        return "“auto” uses Windows Terminal, or a Command Prompt window if it isn't installed."
+    if sys.platform == "darwin":
+        return "“auto” uses Terminal.app."
+    if is_wsl() and shutil.which("wt.exe"):
+        return "“auto” uses Windows Terminal on WSL."
+    found = next((binary for binary, _ in LINUX_TERMINALS if shutil.which(binary)), None)
+    if found:
+        return f"“auto” uses the first terminal found, here {found}."
+    return "“auto” found no terminal; install one (e.g. gnome-terminal or xterm) or set a command."
+
+
 def open_in_terminal(inv: Inventory, s: Server) -> tuple[subprocess.Popen, "tempfile._TemporaryFileWrapper", list[str]]:
     """Open a new terminal window running `hostrix connect <name>`.
 
@@ -237,7 +300,7 @@ def run_interactive(inv: Inventory, name: str) -> int:
     print(f"Connecting to {banner}" + (" via " + s.jump if s.jump else ""))
     if s.requires_vpn:
         print("Note: this server requires VPN.")
-    rc = subprocess.call(ssh_args(inv, s))
+    rc = subprocess.call(ssh_args(inv, s), env=system_env())
     if rc not in (0, 130):
         print(f"\nssh exited with code {rc}.")
         try:

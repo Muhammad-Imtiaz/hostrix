@@ -3,6 +3,12 @@
 All notable changes to Hostrix (called SSH Manager before the rename). Each version has full release
 notes on the [releases page](https://github.com/Muhammad-Imtiaz/hostrix/releases).
 
+## 0.5.3
+
+- Fix "Terminal didn't open" on Linux desktops such as Ubuntu 24.04: the packaged app passed its bundled
+  libraries on to the terminal, which then failed to start. Terminals, ssh and links now use the system's own
+- The "Terminal didn't open" message shows the reason and which terminal "auto" picks on your system
+
 ## 0.5.2
 
 - Packages include THIRD-PARTY-NOTICES for the bundled Qt, PySide6, Python and PyInstaller

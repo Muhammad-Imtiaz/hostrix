@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 from . import AUTHOR, __version__
+from .connect import restore_system_env
 from .inventory import Inventory, InventoryError, Server, migrate_legacy_config, parse_ssh_config
 
 
@@ -93,6 +94,7 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("import-ssh-config")
     c.add_argument("file", type=Path, nargs="?", default=Path.home() / ".ssh" / "config")
     args = p.parse_args(argv)
+    restore_system_env()  # programs we start must use the system's libraries, not our bundled ones
 
     migrated_from = None if args.inventory else migrate_legacy_config()
     inv = Inventory(args.inventory)
